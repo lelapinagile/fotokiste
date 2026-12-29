@@ -146,6 +146,8 @@ mod tests {
                     w: [4000, 3000, 9000, 500][i as usize % 4],
                     h: [3000, 4000, 900, 5000][i as usize % 4],
                     cloud: false,
+                    gps: None,
+                    facts: 0,
                 })
             })
             .collect();

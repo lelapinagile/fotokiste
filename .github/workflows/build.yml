@@ -13,6 +13,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --release
+      - name: Load one real map tile
+        run: cargo test --release openstreetmap_answers -- --ignored
       - run: cargo build --release
       - name: Clipboard and drag and drop
         shell: powershell
@@ -36,6 +38,8 @@ jobs:
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --release
+      - name: Load one real map tile
+        run: cargo test --release openstreetmap_answers -- --ignored
       - run: sh packaging/mac-app.sh universal
       - name: Clipboard and drag and drop
         run: bash tests/mac.sh

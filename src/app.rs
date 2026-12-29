@@ -7,6 +7,7 @@
 use crate::images::{Images, Kind, Look};
 use crate::layout::Layout;
 use crate::library::{Cmd, Config, Dirs, Library, List, Photo};
+use crate::map::{self, Bounds, Pile, Tiles, View, World};
 use crate::{meta, platform};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use eframe::egui::{
@@ -42,6 +43,9 @@ mod icon {
     pub const CLOUD: &str = "\u{e1aa}";
     pub const SMALLER: &str = "\u{e464}";
     pub const LARGER: &str = "\u{e2ca}";
+    pub const MAP: &str = "\u{e31a}";
+    pub const PLUS: &str = "\u{e3d4}";
+    pub const MINUS: &str = "\u{e32a}";
 }
 
 static GERMAN: LazyLock<bool> = LazyLock::new(|| {
@@ -161,12 +165,40 @@ struct Viewer {
     pan: Vec2,
 }
 
+/// The map beside the grid. The grid then shows only the photos in view.
+struct MapState {
+    open: bool,
+    view: Option<View>,
+    /// Photos of the folder that have a place
+    places: Vec<(usize, World)>,
+    piles: Vec<Pile>,
+    piles_zoom: f64,
+    size: Vec2,
+    /// What is in view now, since when, and what the grid shows
+    seen: Option<Bounds>,
+    seen_since: Instant,
+    shown: Option<Bounds>,
+    /// A pile that cannot be split any further was clicked
+    picked: Option<Bounds>,
+    hovered: bool,
+    tiles: Tiles,
+}
+
+impl MapState {
+    fn area(&self) -> Option<Bounds> {
+        self.picked.or(self.seen)
+    }
+}
+
 enum Note {
     Say(String),
 }
 
 enum Act {
     Open(usize),
+    OpenPath(PathBuf),
+    ShowMap(bool),
+    ShowPlace(World),
     Toggle(usize),
     RangeTo(usize),
     ToggleMonth(std::ops::Range<usize>),
@@ -187,6 +219,8 @@ pub struct App {
     all: List,
     seen_version: usize,
     /// Photos in the chosen folder
+    pool: Vec<Arc<Photo>>,
+    /// The ones the grid shows: all of them, or those in view on the map
     items: Vec<Arc<Photo>>,
     folder: Option<PathBuf>,
     /// Photos below each folder, and each folder's subfolders
@@ -204,6 +238,7 @@ pub struct App {
     selected: HashSet<PathBuf>,
     last_click: Option<usize>,
     viewer: Option<Viewer>,
+    map: MapState,
     ask_delete: Option<Vec<PathBuf>>,
 
     drag: Option<(Vec<PathBuf>, Arc<Photo>)>,
@@ -231,6 +266,20 @@ impl App {
             move || ctx.request_repaint()
         };
         let (note_tx, notes) = unbounded();
+        let map = MapState {
+            open: false,
+            view: None,
+            places: vec![],
+            piles: vec![],
+            piles_zoom: -1.0,
+            size: Vec2::ZERO,
+            seen: None,
+            seen_since: Instant::now(),
+            shown: None,
+            picked: None,
+            hovered: false,
+            tiles: Tiles::new(ctx.clone(), dirs.cache.join("map"), cfg.map_url.clone()),
+        };
         Self {
             lib: Library::start(&dirs, cfg.folders.clone(), wake),
             images: Images::new(ctx.clone(), dirs.cache.join("small")),
@@ -239,6 +288,7 @@ impl App {
             cfg,
             all: Default::default(),
             seen_version: 0,
+            pool: vec![],
             items: vec![],
             folder: None,
             counts: Default::default(),
@@ -252,6 +302,7 @@ impl App {
             selected: Default::default(),
             last_click: None,
             viewer: None,
+            map,
             ask_delete: None,
             drag: None,
             release_mouse: Default::default(),
@@ -321,7 +372,7 @@ impl App {
             .then(|| self.anchor())
             .flatten()
             .map(|(i, d)| (self.items[i].path.clone(), d));
-        self.items = match &self.folder {
+        self.pool = match &self.folder {
             None => self.all.to_vec(),
             Some(f) => self
                 .all
@@ -329,6 +380,25 @@ impl App {
                 .filter(|p| p.path.starts_with(f))
                 .cloned()
                 .collect(),
+        };
+        self.map.places = self
+            .pool
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.gps.map(|(lat, lon)| (i, map::project(lat, lon))))
+            .collect();
+        self.map.piles_zoom = -1.0;
+        self.map.shown = self.map.open.then(|| self.map.area()).flatten();
+        self.items = if self.map.open {
+            let area = self.map.shown;
+            self.map
+                .places
+                .iter()
+                .filter(|(_, w)| area.is_none_or(|a| a.contains(*w)))
+                .map(|(i, _)| self.pool[*i].clone())
+                .collect()
+        } else {
+            self.pool.clone()
         };
         if !self.selected.is_empty() {
             let mut left = HashSet::new();
@@ -342,11 +412,13 @@ impl App {
         self.last_click = None;
         self.hovered = None;
         self.lay_out();
-        if let Some((path, d)) = anchor
-            && let Some(i) = self.items.iter().position(|p| p.path == path)
-            && let Some(r) = self.layout.row_of(i)
-        {
-            self.scroll_to = Some(r.y + d);
+        if let Some((path, d)) = anchor {
+            let i = self.items.iter().position(|p| p.path == path);
+            match i.and_then(|i| self.layout.row_of(i)) {
+                Some(r) => self.scroll_to = Some(r.y + d),
+                None if self.map.open => self.scroll_to = Some(0.0),
+                None => {}
+            }
         }
         if let Some(v) = &mut self.viewer {
             match self.items.iter().position(|p| p.path == v.path) {
@@ -448,6 +520,27 @@ impl App {
                     zoom: 1.0,
                     pan: Vec2::ZERO,
                 })
+            }
+            Act::OpenPath(path) => {
+                self.filter();
+                if let Some(i) = self.items.iter().position(|p| p.path == path) {
+                    self.act(ctx, Act::Open(i));
+                }
+            }
+            Act::ShowMap(open) => {
+                self.map.open = open;
+                self.map.picked = None;
+                self.filter();
+                self.scroll_to = Some(0.0);
+            }
+            Act::ShowPlace(w) => {
+                self.viewer = None;
+                self.map.view = Some(View {
+                    center: w,
+                    zoom: 15.0,
+                });
+                self.map.seen = None;
+                self.act(ctx, Act::ShowMap(true));
             }
             Act::Toggle(i) => {
                 let p = self.items[i].path.clone();
@@ -606,6 +699,9 @@ impl App {
 
         if let Some(f) = choose {
             self.folder = f;
+            self.map.view = None;
+            self.map.seen = None;
+            self.map.picked = None;
             self.selected.clear();
             self.scroll = 0.0;
             self.scroll_to = Some(0.0);
@@ -722,7 +818,13 @@ impl App {
                         .into(),
                 };
                 ui.label(egui::RichText::new(name).font(bold(19.0)).color(c.text));
-                ui.label(egui::RichText::new(photos_text(self.items.len())).color(c.dim));
+                let mut n = photos_text(self.items.len());
+                if self.map.picked.is_some() {
+                    n = format!("{n} {}", t("at this place", "an diesem Ort"));
+                } else if self.map.open {
+                    n = format!("{n} {}", t("in view", "im Ausschnitt"));
+                }
+                ui.label(egui::RichText::new(n).color(c.dim));
             } else {
                 let paths = self.selected_in_order();
                 if tool(
@@ -787,6 +889,10 @@ impl App {
                         .font(icons(16.0))
                         .color(c.dim),
                 );
+                ui.add_space(8.0);
+                if map_button(ui, &c, self.map.open) {
+                    acts.push(Act::ShowMap(!self.map.open));
+                }
             });
         });
     }
@@ -1118,6 +1224,245 @@ impl App {
         }
     }
 
+    // ------------------------------------------------------------ map
+
+    /// Let the grid follow once the map rests for a moment.
+    fn follow_map(&mut self, ctx: &egui::Context) {
+        const REST: Duration = Duration::from_millis(140);
+        if !self.map.open || self.viewer.is_some() || self.map.shown == self.map.area() {
+            return;
+        }
+        match REST.checked_sub(self.map.seen_since.elapsed()) {
+            Some(wait) if self.map.shown.is_some() => ctx.request_repaint_after(wait),
+            _ => self.filter(),
+        }
+    }
+
+    fn map_and_grid(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
+        let width = ui.available_width();
+        egui::Panel::right("beside-map")
+            .default_size(width * 0.42)
+            .size_range(240.0..=(width - 220.0).max(241.0))
+            .show_separator_line(false)
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                // The grid paints freely, so claim the whole width here.
+                ui.expand_to_include_rect(ui.max_rect());
+                if self.items.is_empty() {
+                    let c = Colors::of(ui);
+                    let text = if self.map.places.is_empty() {
+                        t(
+                            "None of these photos has a place stored",
+                            "In keinem dieser Fotos ist ein Ort gespeichert",
+                        )
+                    } else {
+                        t("No photos in this area", "Keine Fotos in diesem Ausschnitt")
+                    };
+                    ui.centered_and_justified(|ui| {
+                        ui.label(egui::RichText::new(text).color(c.dim));
+                    });
+                } else {
+                    self.grid(ui, acts);
+                }
+            });
+        let rect = ui.available_rect_before_wrap();
+        self.big_map(ui, rect.shrink2(vec2(6.0, 0.0)), acts);
+    }
+
+    fn big_map(&mut self, ui: &mut Ui, rect: Rect, acts: &mut Vec<Act>) {
+        let c = Colors::of(ui);
+        let m = &mut self.map;
+        m.size = rect.size();
+        let start = m
+            .view
+            .unwrap_or_else(|| match Bounds::of(m.places.iter().map(|p| p.1)) {
+                Some(b) => View::fit(b, rect.size(), 14.0),
+                None => View {
+                    center: map::project(48.0, 12.0),
+                    zoom: 5.0,
+                },
+            });
+        let mut view = start;
+        let res = ui.interact(rect, ui.scope_id().with("map"), Sense::click_and_drag());
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        m.hovered = pointer.is_some_and(|p| rect.contains(p));
+        if res.dragged() {
+            view.pan(res.drag_delta());
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        }
+        if m.hovered && self.ask_delete.is_none() {
+            let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
+            let by = scroll as f64 * 0.006 + (pinch as f64).log2();
+            if by != 0.0 {
+                view.zoom_at(rect, pointer.unwrap_or(rect.center()), by);
+            }
+        }
+        if res.double_clicked() {
+            view.zoom_at(rect, pointer.unwrap_or(rect.center()), 1.0);
+        }
+        m.tiles
+            .draw(ui.painter(), rect, view, ui.visuals().dark_mode);
+
+        // Piles, the largest on top
+        let level = (view.zoom * 2.0).floor() / 2.0;
+        if m.piles_zoom != level {
+            m.piles_zoom = level;
+            m.piles = map::piles(&m.places, level);
+            m.piles.reverse();
+        }
+        let clip = ui.painter().with_clip_rect(rect);
+        let mut on_pile = false;
+        for p in &m.piles {
+            let at = view.to_screen(rect, p.at);
+            let b = Rect::from_center_size(at, Vec2::splat(56.0));
+            if !rect.expand(30.0).intersects(b) {
+                continue;
+            }
+            let photo = self.pool[p.cover].clone();
+            let r = ui.interact(
+                b.intersect(rect),
+                ui.scope_id().with(("pile", &photo.path)),
+                Sense::click(),
+            );
+            let b = if r.hovered() { b.expand(3.0) } else { b };
+            clip.rect_filled(
+                b.translate(vec2(0.0, 2.0)).expand(1.0),
+                9.0,
+                Color32::from_black_alpha(70),
+            );
+            clip.rect_filled(b, 9.0, Color32::WHITE);
+            let inner = b.shrink(3.0);
+            let tex = if photo.cloud {
+                None
+            } else {
+                match self.images.get(&photo, Kind::Small) {
+                    Look::Ready(t) => Some(t.clone()),
+                    _ => self.images.any(&photo),
+                }
+            };
+            match tex {
+                Some(t) => {
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                    child.set_clip_rect(rect);
+                    paint_cover(&child, &t, inner);
+                }
+                None => {
+                    clip.rect_filled(inner, 6.0, c.empty);
+                }
+            }
+            if p.n > 1 {
+                let g = clip.layout_no_wrap(count(p.n), bold(11.5), Color32::WHITE);
+                let size = vec2((g.size().x + 11.0).max(20.0), 20.0);
+                let badge = Rect::from_center_size(b.right_top() + vec2(-4.0, 4.0), size);
+                clip.rect_filled(badge, 10.0, ACCENT);
+                clip.galley(badge.center() - g.size() / 2.0, g, Color32::WHITE);
+            }
+            if r.hovered() {
+                on_pile = true;
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if r.clicked() {
+                if p.n == 1 {
+                    acts.push(Act::OpenPath(photo.path.clone()));
+                } else {
+                    let closer = View::fit(p.bounds, rect.size(), map::MAX_ZOOM - 1.0);
+                    if view.zoom >= map::MAX_ZOOM - 1.5 || closer.zoom < view.zoom + 0.3 {
+                        m.picked = Some(p.bounds);
+                    } else {
+                        view = closer;
+                    }
+                }
+            }
+        }
+        if res.clicked() && !on_pile {
+            m.picked = None;
+        }
+
+        // Zoom buttons
+        for (i, sym, by, tip) in [
+            (0, icon::PLUS, 1.0, t("Zoom in", "Vergrößern")),
+            (1, icon::MINUS, -1.0, t("Zoom out", "Verkleinern")),
+        ] {
+            let b = Rect::from_min_size(
+                pos2(rect.max.x - 46.0, rect.min.y + 12.0 + 38.0 * i as f32),
+                Vec2::splat(34.0),
+            );
+            let r = ui.interact(b, ui.scope_id().with(tip), Sense::click());
+            clip.rect_filled(b, 7.0, if r.hovered() { c.active } else { c.bg });
+            clip.text(b.center(), Align2::CENTER_CENTER, sym, icons(17.0), c.text);
+            if r.on_hover_text(tip).clicked() {
+                view.zoom_at(rect, rect.center(), by);
+            }
+        }
+
+        credit(ui, rect);
+        let missing = self.pool.len() - m.places.len();
+        let mut lines = vec![];
+        if m.tiles.offline {
+            lines.push(
+                t(
+                    "The map cannot be loaded",
+                    "Karte kann nicht geladen werden",
+                )
+                .to_owned(),
+            );
+        }
+        if missing > 0 {
+            lines.push(format!(
+                "{} {}",
+                photos_text(missing),
+                t("without a place", "ohne Ort")
+            ));
+        }
+        for (i, s) in lines.into_iter().enumerate() {
+            let g = clip.layout_no_wrap(s, FontId::proportional(12.0), c.text);
+            let size = g.size() + vec2(16.0, 8.0);
+            let b = Rect::from_min_size(
+                pos2(rect.min.x + 10.0, rect.max.y - 34.0 - 28.0 * i as f32),
+                size,
+            );
+            clip.rect_filled(b, 6.0, c.bg);
+            clip.galley(b.min + vec2(8.0, 4.0), g, c.text);
+        }
+
+        if m.view != Some(view) && m.view.is_some() {
+            m.picked = None;
+        }
+        m.view = Some(view);
+        let seen = Some(view.bounds(rect));
+        if m.seen != seen {
+            m.seen = seen;
+            m.seen_since = Instant::now();
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// The place of the open photo; a click leads to the large map.
+    fn small_map(&mut self, ui: &mut Ui, area: Rect, p: &Photo, acts: &mut Vec<Act>) {
+        let Some((lat, lon)) = p.gps.filter(|_| self.cfg.small_map) else {
+            return;
+        };
+        let size = vec2(250.0, 170.0);
+        let rect = Rect::from_min_size(area.max - size - vec2(16.0, 16.0), size);
+        let center = map::project(lat, lon);
+        let r = ui.interact(rect, ui.scope_id().with("small-map"), Sense::click());
+        ui.painter()
+            .rect_filled(rect.expand(3.0), 6.0, Color32::from_gray(0xF0));
+        self.map
+            .tiles
+            .draw(ui.painter(), rect, View { center, zoom: 13.0 }, false);
+        let pin = rect.center();
+        ui.painter().circle_filled(pin, 9.0, Color32::WHITE);
+        ui.painter().circle_filled(pin, 6.5, ACCENT);
+        credit(ui, rect);
+        if r.on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(t("Open the map here", "Karte hier öffnen"))
+            .clicked()
+        {
+            acts.push(Act::ShowPlace(center));
+        }
+    }
+
     fn welcome(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
         let c = Colors::of(ui);
         ui.vertical_centered(|ui| {
@@ -1335,6 +1680,8 @@ impl App {
             }
         }
 
+        self.small_map(ui, area, &p, acts);
+
         let mut bar_ui = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(bar)
@@ -1378,6 +1725,29 @@ impl App {
                 }
                 if tool(ui, &c, icon::COPY, t("Copy", "Kopieren")) {
                     acts.push(Act::Copy(path));
+                }
+                let tip = match (p.gps.is_some(), self.cfg.small_map) {
+                    (false, _) => t(
+                        "No place stored in this photo",
+                        "Kein Ort im Foto gespeichert",
+                    ),
+                    (_, true) => t("Hide small map", "Kleine Karte ausblenden"),
+                    _ => t(
+                        "Show small map (loads from OpenStreetMap)",
+                        "Kleine Karte zeigen (lädt von OpenStreetMap)",
+                    ),
+                };
+                let col = Colors {
+                    text: if p.gps.is_some() {
+                        c.text
+                    } else {
+                        Color32::from_gray(0x60)
+                    },
+                    ..c
+                };
+                if tool(ui, &col, icon::MAP, tip) && p.gps.is_some() {
+                    self.cfg.small_map = !self.cfg.small_map;
+                    self.cfg.save(&self.dirs);
                 }
                 ui.add_space(12.0);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -1529,7 +1899,7 @@ impl App {
             if esc {
                 self.selected.clear();
             }
-            if zoom != 1.0 {
+            if zoom != 1.0 && !(self.map.open && self.map.hovered) {
                 self.cfg.row_height = (self.cfg.row_height * zoom).clamp(90.0, 420.0);
             }
         }
@@ -1574,10 +1944,12 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.images.begin(ctx.input(|i| i.max_texture_side));
+        self.map.tiles.begin();
         while let Ok(Note::Say(s)) = self.notes.try_recv() {
             self.say(s);
         }
         self.refresh();
+        self.follow_map(&ctx);
 
         // Folders can also be dropped onto the window.
         for f in ctx.input(|i| i.raw.dropped_files.clone()) {
@@ -1610,7 +1982,7 @@ impl eframe::App for App {
                 .frame(egui::Frame::new().fill(c.bg))
                 .show(ui, |ui| {
                     let waiting = self.lib.busy.load(Ordering::Relaxed);
-                    if self.cfg.folders.is_empty() || self.items.is_empty() && !waiting {
+                    if self.cfg.folders.is_empty() || self.pool.is_empty() && !waiting {
                         self.welcome(ui, frame);
                         return;
                     }
@@ -1618,7 +1990,11 @@ impl eframe::App for App {
                         ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
                     let mut top = ui.new_child(egui::UiBuilder::new().max_rect(bar));
                     self.top_bar(&mut top, &mut acts);
-                    self.grid(ui, &mut acts);
+                    if self.map.open {
+                        self.map_and_grid(ui, &mut acts);
+                    } else {
+                        self.grid(ui, &mut acts);
+                    }
                 });
         }
         self.dialogs(&ctx);
@@ -1627,6 +2003,7 @@ impl eframe::App for App {
         }
         self.toast(&ctx);
         self.images.end();
+        self.map.tiles.end();
 
         if let Some((paths, p)) = self.drag.take() {
             // On Windows this returns when the drag is over, on macOS at once.
@@ -1709,6 +2086,57 @@ fn photo_menu(ui: &mut Ui, paths: Vec<PathBuf>, one: &Path, acts: &mut Vec<Act>)
     {
         acts.push(Act::AskDelete(paths));
     }
+}
+
+/// The map makers' credit, always visible as their licence asks.
+fn credit(ui: &mut Ui, map: Rect) {
+    let dark = Color32::from_gray(0x33);
+    let g = ui
+        .painter()
+        .layout_no_wrap(map::CREDIT.into(), FontId::proportional(10.5), dark);
+    let size = g.size() + vec2(10.0, 4.0);
+    let b = Rect::from_min_size(map.max - size, size);
+    let r = ui.interact(b, ui.scope_id().with("credit"), Sense::click());
+    ui.painter()
+        .rect_filled(b, 0.0, Color32::from_white_alpha(215));
+    ui.painter().galley(b.min + vec2(5.0, 2.0), g, dark);
+    if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        platform::browse(map::CREDIT_LINK);
+    }
+}
+
+fn map_button(ui: &mut Ui, c: &Colors, open: bool) -> bool {
+    let col = if open { Color32::WHITE } else { c.text };
+    let g = ui
+        .painter()
+        .layout_no_wrap(t("Map", "Karte").into(), FontId::proportional(14.0), col);
+    let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + 44.0, 34.0), Sense::click());
+    let fill = match (open, r.hovered()) {
+        (true, _) => ACCENT,
+        (_, true) => c.active,
+        _ => c.hover,
+    };
+    ui.painter().rect_filled(rect, 7.0, fill);
+    let mid = rect.left_center();
+    ui.painter().text(
+        mid + vec2(11.0, 0.0),
+        Align2::LEFT_CENTER,
+        icon::MAP,
+        icons(18.0),
+        col,
+    );
+    ui.painter()
+        .galley(mid + vec2(34.0, -g.size().y / 2.0), g, col);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t("Map", "Karte")));
+    r.on_hover_text(if open {
+        t("Close the map", "Karte schließen")
+    } else {
+        t(
+            "Photos on a map (loads from OpenStreetMap)",
+            "Fotos auf der Karte (lädt von OpenStreetMap)",
+        )
+    })
+    .clicked()
 }
 
 fn tool(ui: &mut Ui, c: &Colors, sym: &str, tip: &str) -> bool {

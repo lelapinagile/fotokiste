@@ -167,6 +167,20 @@ pub fn trash(paths: &[PathBuf]) -> Result<(), String> {
     t.delete_all(paths).map_err(|e| e.to_string())
 }
 
+/// Open a web page in the browser.
+pub fn browse(url: &str) {
+    let program = if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else if cfg!(windows) {
+        "explorer.exe"
+    } else {
+        "xdg-open"
+    };
+    if let Ok(mut c) = std::process::Command::new(program).arg(url).spawn() {
+        std::thread::spawn(move || c.wait());
+    }
+}
+
 /// Show the file in Finder / Explorer.
 pub fn reveal(path: &Path) {
     use std::process::Command;

@@ -44,6 +44,7 @@ pub struct Facts {
     /// Size as displayed, i.e. after applying the orientation.
     pub w: u32,
     pub h: u32,
+    pub gps: Option<(f64, f64)>,
 }
 
 /// For files that are only in the cloud: reading them would download them.
@@ -56,6 +57,7 @@ pub fn facts_from_name(path: &Path, mtime_ms: i64) -> Facts {
         taken: taken.unwrap_or_else(|| local_seconds(mtime_ms)),
         w: 4,
         h: 3,
+        gps: None,
     }
 }
 
@@ -63,6 +65,7 @@ pub fn read_facts(path: &Path, mtime_ms: i64) -> Facts {
     let mut taken = None;
     let mut orient = 1;
     let mut dims = None;
+    let mut gps = None;
     if let Ok(f) = File::open(path) {
         let mut r = BufReader::with_capacity(64 * 1024, f);
         if let Ok(ex) = exif::Reader::new().read_from_container(&mut r) {
@@ -75,6 +78,7 @@ pub fn read_facts(path: &Path, mtime_ms: i64) -> Facts {
                     break;
                 }
             }
+            gps = read_gps(&ex);
             let num = |t| {
                 ex.get_field(t, In::PRIMARY)
                     .and_then(|f| f.value.get_uint(0))
@@ -107,7 +111,31 @@ pub fn read_facts(path: &Path, mtime_ms: i64) -> Facts {
         taken: taken.unwrap_or_else(|| local_seconds(mtime_ms)),
         w,
         h,
+        gps,
     }
+}
+
+fn read_gps(ex: &exif::Exif) -> Option<(f64, f64)> {
+    use exif::{In, Tag, Value};
+    let read = |value: Tag, side: Tag, negative: u8, limit: f64| {
+        let Value::Rational(v) = &ex.get_field(value, In::PRIMARY)?.value else {
+            return None;
+        };
+        let part = |i: usize| v.get(i).map_or(0.0, |r| r.to_f64());
+        let deg = v.first()?.to_f64() + part(1) / 60.0 + part(2) / 3600.0;
+        let flip = match ex.get_field(side, In::PRIMARY).map(|f| &f.value) {
+            Some(Value::Ascii(s)) => s
+                .first()
+                .and_then(|s| s.first())
+                .is_some_and(|c| c.eq_ignore_ascii_case(&negative)),
+            _ => false,
+        };
+        (deg.is_finite() && deg <= limit).then_some(if flip { -deg } else { deg })
+    };
+    let lat = read(Tag::GPSLatitude, Tag::GPSLatitudeRef, b'S', 90.0)?;
+    let lon = read(Tag::GPSLongitude, Tag::GPSLongitudeRef, b'W', 180.0)?;
+    // Phones without a fix write zeros.
+    ((lat, lon) != (0.0, 0.0)).then_some((lat, lon))
 }
 
 fn local_seconds(ms: i64) -> i64 {
@@ -597,6 +625,39 @@ mod tests {
             rotate(&p, false).unwrap();
             assert_eq!(read_facts(&p, 0).w, 64);
         }
+    }
+
+    #[test]
+    fn reads_the_place() {
+        use exif::{Field, In, Rational, Tag, Value, experimental::Writer};
+        let place = |lat: [u32; 3], ns: &str, lon: [u32; 3], ew: &str| {
+            let r = |v: [u32; 3]| {
+                Value::Rational(v.iter().map(|&n| Rational { num: n, denom: 10 }).collect())
+            };
+            let a = |s: &str| Value::Ascii(vec![s.as_bytes().to_vec()]);
+            let fields = [
+                (Tag::GPSLatitudeRef, a(ns)),
+                (Tag::GPSLatitude, r(lat)),
+                (Tag::GPSLongitudeRef, a(ew)),
+                (Tag::GPSLongitude, r(lon)),
+            ]
+            .map(|(tag, value)| Field {
+                tag,
+                ifd_num: In::PRIMARY,
+                value,
+            });
+            let mut w = Writer::new();
+            fields.iter().for_each(|f| w.push_field(f));
+            let mut t = io::Cursor::new(vec![]);
+            w.write(&mut t, false).unwrap();
+            read_gps(&exif::Reader::new().read_raw(t.into_inner()).unwrap())
+        };
+        let (lat, lon) = place([470, 480, 360], "N", [130, 30, 0], "E").unwrap();
+        assert!((lat - 47.81).abs() < 1e-9 && (lon - 13.05).abs() < 1e-9);
+        let (lat, lon) = place([330, 0, 0], "S", [700, 300, 0], "W").unwrap();
+        assert_eq!((lat, lon), (-33.0, -70.5));
+        assert_eq!(place([0; 3], "N", [0; 3], "E"), None);
+        assert_eq!(place([9990, 0, 0], "N", [130, 0, 0], "E"), None);
     }
 
     #[test]

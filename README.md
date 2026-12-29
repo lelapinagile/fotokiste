@@ -11,6 +11,8 @@ folders you choose. No account, no cloud, no import.
 - **Drag and drop** photos into Word, mail, a browser or a chat. The other program always gets
   a copy. Select several to drag them together.
 - **Copy and paste** with Ctrl/Cmd+C: as a file and as a picture, so nearly every program accepts it.
+- **Map** of where your photos were taken. Photos are grouped in piles that split up as you zoom
+  in, and the grid beside it shows the photos of the area in view.
 - **Rotate** without quality loss, and **delete** to the trash / recycle bin.
 - Light and dark, English and German.
 
@@ -46,7 +48,13 @@ Download from the [releases](../../releases) page.
   photos appear as a placeholder but can still be dragged and copied as files. No videos yet.
 - Files that exist only in the cloud are not downloaded until you open them.
 - Small previews are stored in the system's cache folder and can be deleted at any time.
-- Fotokiste never connects to the internet.
+- Fotokiste goes online only for the map, and only while you have it open: the *Map* button, or
+  the small map you can switch on in the large view. It then loads map pictures from
+  [OpenStreetMap](https://www.openstreetmap.org), whose server can see which area you look at.
+  Your photos and their exact places are never sent. Another map server can be set as `map_url`
+  in `settings.json`.
+- The map needs photos with a stored place. Many messengers remove it, and phones store it only
+  if the camera may use the location.
 
 ## Build
 
@@ -59,7 +67,8 @@ Install [Rust](https://rustup.rs), then `cargo run --release`.
 [drag-rs](https://github.com/crabnebula-dev/drag-rs),
 [image](https://github.com/image-rs/image),
 [Inter](https://rsms.me/inter/) (OFL) and
-[Phosphor Icons](https://phosphoricons.com) (MIT). Written with the help of Claude.
+[Phosphor Icons](https://phosphoricons.com) (MIT). Map data ©
+[OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Written with the help of Claude.
 
 ## Licence
 

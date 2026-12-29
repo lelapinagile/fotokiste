@@ -8,6 +8,7 @@ mod app;
 mod images;
 mod layout;
 mod library;
+mod map;
 mod meta;
 mod platform;
 

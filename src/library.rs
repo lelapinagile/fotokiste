@@ -27,7 +27,15 @@ pub struct Photo {
     /// Only a cloud placeholder; reading it would download it.
     #[serde(default)]
     pub cloud: bool,
+    /// Latitude and longitude, if the camera noted them
+    #[serde(default)]
+    pub gps: Option<(f64, f64)>,
+    /// Which facts were read; older entries are read again.
+    #[serde(default)]
+    pub facts: u8,
 }
+
+const FACTS: u8 = 1;
 
 impl Photo {
     /// Identifies this exact version of the file.
@@ -99,6 +107,10 @@ pub struct Config {
     pub row_height: f32,
     /// "system", "light" or "dark"
     pub theme: String,
+    /// Small map in the large view
+    pub small_map: bool,
+    /// Address of the map server
+    pub map_url: String,
 }
 
 impl Default for Config {
@@ -107,6 +119,8 @@ impl Default for Config {
             folders: vec![],
             row_height: 190.0,
             theme: "system".into(),
+            small_map: false,
+            map_url: crate::map::OSM.into(),
         }
     }
 }
@@ -335,7 +349,7 @@ impl Worker {
                     continue; // overlapping folders
                 }
                 match self.known.get(&path) {
-                    Some(k) if (k.size, k.mtime, k.cloud) == s => {
+                    Some(k) if (k.size, k.mtime, k.cloud) == s && k.facts == FACTS => {
                         next.insert(path, k.clone());
                     }
                     old => fresh.push((path.clone(), s, old.cloned())),
@@ -451,6 +465,8 @@ fn examine(path: &Path, (size, mtime, cloud): Stat, old: Option<&Photo>) -> Phot
         w: f.w,
         h: f.h,
         cloud,
+        gps: f.gps,
+        facts: FACTS,
     }
 }
 
