@@ -931,6 +931,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "clipboard-rs",
+ "clipboard-win",
  "crossbeam-channel",
  "drag",
  "eframe",

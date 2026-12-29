@@ -3,7 +3,7 @@ name = "fotokiste"
 version = "0.1.0"
 edition = "2024"
 description = "A simple, fast photo library that works directly on your folders"
-license = "MIT OR Apache-2.0"
+license = "MPL-2.0"
 build = "build.rs"
 
 [dependencies]
@@ -22,7 +22,10 @@ sys-locale = "0.3"
 trash = "5"
 walkdir = "3"
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(windows)'.dependencies]
+clipboard-win = { version = "5", features = ["std"] }
+
+[target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
 clipboard-rs = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]

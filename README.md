@@ -61,4 +61,9 @@ Install [Rust](https://rustup.rs), then `cargo run --release`.
 [Inter](https://rsms.me/inter/) (OFL) and
 [Phosphor Icons](https://phosphoricons.com) (MIT). Written with the help of Claude.
 
-Licensed under MIT or Apache-2.0, at your option.
+## Licence
+
+[Mozilla Public License 2.0](LICENSE). You may use, change and share Fotokiste, also as part of
+other programs. If you pass on a version in which you changed Fotokiste's files, you must share
+those files under the same licence. The bundled fonts keep their own licences, see
+[licenses](licenses).

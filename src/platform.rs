@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Everything the operating system does for us: clipboard, dragging, trash.
 
 use crate::meta;
@@ -59,12 +63,55 @@ fn put_on_clipboard(paths: &[PathBuf], picture: Option<image::RgbImage>) -> Resu
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn put_on_clipboard(paths: &[PathBuf], picture: Option<image::RgbImage>) -> Result<(), String> {
+    use clipboard_win::{Clipboard, formats, options, raw};
+    let picture = picture.map(|p| device_independent_bitmap(&p));
+    let failed = |e| format!("{e}");
+    // Everything within one opening, otherwise one form replaces the other.
+    let _open = Clipboard::new_attempts(20).map_err(failed)?;
+    raw::empty().map_err(failed)?;
+    let files: Vec<String> = paths
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    raw::set_file_list_with(&files, options::NoClear).map_err(failed)?;
+    if let Some(p) = picture {
+        raw::set_without_clear(formats::CF_DIB, &p).map_err(failed)?;
+    }
+    Ok(())
+}
+
+/// The picture format every Windows program understands.
+#[cfg(any(windows, test))]
+fn device_independent_bitmap(p: &image::RgbImage) -> Vec<u8> {
+    let (w, h) = p.dimensions();
+    let line = (w as usize * 3).next_multiple_of(4);
+    let size = line * h as usize;
+    let mut out = Vec::with_capacity(40 + size);
+    out.extend(40u32.to_le_bytes());
+    out.extend((w as i32).to_le_bytes());
+    out.extend((h as i32).to_le_bytes()); // positive: bottom line first
+    out.extend(1u16.to_le_bytes());
+    out.extend(24u16.to_le_bytes());
+    out.extend(0u32.to_le_bytes());
+    out.extend((size as u32).to_le_bytes());
+    out.extend([0; 16]);
+    for row in p.as_raw().chunks_exact(w as usize * 3).rev() {
+        let start = out.len();
+        for px in row.chunks_exact(3) {
+            out.extend([px[2], px[1], px[0]]);
+        }
+        out.resize(start + line, 0);
+    }
+    out
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn put_on_clipboard(paths: &[PathBuf], picture: Option<image::RgbImage>) -> Result<(), String> {
     use clipboard_rs::{
         Clipboard, ClipboardContent, ClipboardContext, RustImageData, common::RustImage,
     };
-    // The picture must come first: on Windows, adding it empties the clipboard.
     let mut all = vec![];
     if let Some(p) = picture {
         all.push(ClipboardContent::Image(RustImageData::from_dynamic_image(
@@ -138,5 +185,22 @@ pub fn reveal(path: &Path) {
         .spawn();
     if let Ok(mut c) = r {
         std::thread::spawn(move || c.wait());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn bitmap_is_readable() {
+        let img =
+            image::RgbImage::from_fn(5, 3, |x, y| image::Rgb([x as u8 * 50, y as u8 * 90, 7]));
+        let dib = super::device_independent_bitmap(&img);
+        let mut file = b"BM".to_vec();
+        file.extend((14 + dib.len() as u32).to_le_bytes());
+        file.extend([0; 4]);
+        file.extend(54u32.to_le_bytes());
+        file.extend(dib);
+        let back = image::load_from_memory_with_format(&file, image::ImageFormat::Bmp).unwrap();
+        assert_eq!(back.to_rgb8(), img);
     }
 }
