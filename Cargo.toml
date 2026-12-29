@@ -1,0 +1,49 @@
+[package]
+name = "fotokiste"
+version = "0.1.0"
+edition = "2024"
+description = "A simple, fast photo library that works directly on your folders"
+license = "MIT OR Apache-2.0"
+build = "build.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+crossbeam-channel = "0.5"
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11"] }
+fast_image_resize = { version = "5", features = ["image"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }
+jpeg-decoder = "0.3"
+kamadak-exif = "0.6"
+notify = "9"
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sys-locale = "0.3"
+trash = "5"
+walkdir = "3"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+clipboard-rs = "0.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSData", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3", features = ["NSPasteboard", "NSPasteboardItem"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+drag = "2.2"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+
+# Decoding must be fast in debug builds as well.
+[profile.dev.package."*"]
+opt-level = 3

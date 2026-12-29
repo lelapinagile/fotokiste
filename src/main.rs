@@ -1,0 +1,43 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod app;
+mod images;
+mod layout;
+mod library;
+mod meta;
+mod platform;
+
+use eframe::egui;
+
+fn main() -> eframe::Result {
+    // `fotokiste --copy photo.jpg` puts a photo on the clipboard and exits.
+    let args: Vec<_> = std::env::args_os().collect();
+    if args.len() > 2 && args[1] == "--copy" {
+        let paths: Vec<_> = args[2..].iter().map(Into::into).collect();
+        if let Err(e) = platform::copy(&paths) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).ok();
+    let mut view = egui::ViewportBuilder::default()
+        .with_title("Fotokiste")
+        .with_app_id("fotokiste")
+        .with_inner_size([1280.0, 820.0])
+        .with_min_inner_size([560.0, 400.0]);
+    // On macOS the icon comes from the app bundle.
+    if let Some(i) = icon.filter(|_| !cfg!(target_os = "macos")) {
+        view = view.with_icon(i);
+    }
+    eframe::run_native(
+        "Fotokiste",
+        eframe::NativeOptions {
+            viewport: view,
+            centered: true,
+            ..Default::default()
+        },
+        Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
+    )
+}

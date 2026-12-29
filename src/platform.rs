@@ -1,0 +1,142 @@
+//! Everything the operating system does for us: clipboard, dragging, trash.
+
+use crate::meta;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
+
+/// Put photos on the clipboard. A single photo is offered both as a file and
+/// as a picture, so mail programs, chats, Word and image editors all take it.
+pub fn copy(paths: &[PathBuf]) -> Result<(), String> {
+    let picture = match paths {
+        [one] => meta::decode(one, None).ok().map(|i| {
+            // Clipboards hold raw pixels; keep giant photos within reason.
+            let long = i.width().max(i.height());
+            if long > 8000 {
+                let f = 8000.0 / long as f32;
+                let (w, h) = (
+                    (i.width() as f32 * f) as u32,
+                    (i.height() as f32 * f) as u32,
+                );
+                meta::resize(&i, w, h)
+            } else {
+                meta::flatten(&i)
+            }
+        }),
+        _ => None,
+    };
+    put_on_clipboard(paths, picture)
+}
+
+#[cfg(target_os = "macos")]
+fn put_on_clipboard(paths: &[PathBuf], picture: Option<image::RgbImage>) -> Result<(), String> {
+    use objc2::{rc::Retained, runtime::ProtocolObject};
+    use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardWriting};
+    use objc2_foundation::{NSArray, NSData, NSString, NSURL};
+
+    let tiff = picture.and_then(|p| {
+        let mut buf = Cursor::new(Vec::new());
+        p.write_to(&mut buf, image::ImageFormat::Tiff).ok()?;
+        Some(buf.into_inner())
+    });
+    let mut items: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = vec![];
+    for p in paths {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&p.to_string_lossy()));
+        let text = url.absoluteString().ok_or("invalid path")?;
+        // One item with two forms: programs pick one and never paste twice.
+        let item = NSPasteboardItem::new();
+        item.setString_forType(&text, &NSString::from_str("public.file-url"));
+        if let Some(t) = &tiff {
+            item.setData_forType(&NSData::with_bytes(t), &NSString::from_str("public.tiff"));
+        }
+        items.push(ProtocolObject::from_retained(item));
+    }
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    if board.writeObjects(&NSArray::from_retained_slice(&items)) {
+        Ok(())
+    } else {
+        Err("clipboard refused the photo".into())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn put_on_clipboard(paths: &[PathBuf], picture: Option<image::RgbImage>) -> Result<(), String> {
+    use clipboard_rs::{
+        Clipboard, ClipboardContent, ClipboardContext, RustImageData, common::RustImage,
+    };
+    // The picture must come first: on Windows, adding it empties the clipboard.
+    let mut all = vec![];
+    if let Some(p) = picture {
+        all.push(ClipboardContent::Image(RustImageData::from_dynamic_image(
+            p.into(),
+        )));
+    }
+    all.push(ClipboardContent::Files(
+        paths
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect(),
+    ));
+    ClipboardContext::new()
+        .and_then(|c| c.set(all))
+        .map_err(|e| e.to_string())
+}
+
+/// Start dragging files out of the window. Targets always receive a copy.
+pub fn drag(frame: &eframe::Frame, paths: Vec<PathBuf>, thumb: &Path) -> Result<(), String> {
+    let small = image::open(thumb)
+        .map(|i| i.thumbnail(160, 120))
+        .unwrap_or_else(|_| image::DynamicImage::new_rgb8(96, 72));
+    let mut png = Cursor::new(Vec::new());
+    small
+        .write_to(&mut png, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (frame, paths, png);
+        Err("dragging out is only available on macOS and Windows".into())
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    drag::start_drag(
+        frame,
+        drag::DragItem::Files(paths),
+        drag::Image::Raw(png.into_inner()),
+        |_, _| {},
+        drag::Options::default(),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Move files to the Trash / Recycle Bin.
+pub fn trash(paths: &[PathBuf]) -> Result<(), String> {
+    #[allow(unused_mut)]
+    let mut t = trash::TrashContext::default();
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        // Does not need permission to control the Finder.
+        t.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    t.delete_all(paths).map_err(|e| e.to_string())
+}
+
+/// Show the file in Finder / Explorer.
+pub fn reveal(path: &Path) {
+    use std::process::Command;
+    #[cfg(target_os = "macos")]
+    let r = Command::new("/usr/bin/open").arg("-R").arg(path).spawn();
+    #[cfg(windows)]
+    let r = {
+        use std::os::windows::process::CommandExt;
+        Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{}\"", path.display()))
+            .spawn()
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let r = Command::new("xdg-open")
+        .arg(path.parent().unwrap_or(path))
+        .spawn();
+    if let Ok(mut c) = r {
+        std::thread::spawn(move || c.wait());
+    }
+}

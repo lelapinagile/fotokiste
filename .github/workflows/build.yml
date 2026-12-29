@@ -1,0 +1,52 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release
+      - run: cargo build --release
+      - name: Clipboard and drag and drop
+        shell: powershell
+        run: ./tests/windows.ps1
+      - run: Copy-Item target/release/fotokiste.exe Fotokiste.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: Fotokiste-Windows, path: Fotokiste.exe }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: check-windows, path: shots }
+      - if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "Fotokiste $GITHUB_REF_NAME" --generate-notes || true
+          gh release upload "$GITHUB_REF_NAME" Fotokiste.exe --clobber
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release
+      - run: sh packaging/mac-app.sh universal
+      - name: Clipboard and drag and drop
+        run: bash tests/mac.sh
+      - run: ditto -c -k --keepParent Fotokiste.app Fotokiste-Mac.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: Fotokiste-Mac, path: Fotokiste-Mac.zip }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: check-mac, path: shots }
+      - if: startsWith(github.ref, 'refs/tags/')
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "Fotokiste $GITHUB_REF_NAME" --generate-notes || true
+          gh release upload "$GITHUB_REF_NAME" Fotokiste-Mac.zip --clobber

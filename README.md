@@ -1,0 +1,64 @@
+# Fotokiste
+
+A simple, fast photo library for **Windows and macOS**. It shows the photos in
+folders you choose. No account, no cloud, no import.
+
+![Fotokiste](docs/screenshot.png)
+
+- **All photos at once**, by month, newest first. Jump through the years on the right.
+- **Just folders.** Point it at your Nextcloud, or any other folder. New, changed and
+  removed photos appear by themselves.
+- **Drag and drop** photos into Word, mail, a browser or a chat. The other program always gets
+  a copy. Select several to drag them together.
+- **Copy and paste** with Ctrl/Cmd+C: as a file and as a picture, so nearly every program accepts it.
+- **Rotate** without quality loss, and **delete** to the trash / recycle bin.
+- Light and dark, English and German.
+
+## Install
+
+Download from the [releases](../../releases) page.
+
+- **Windows:** start `Fotokiste.exe`. There is no installer. Windows may warn about an
+  unknown publisher: *More info → Run anyway*.
+- **macOS 11 or later:** unzip, move `Fotokiste.app` to Applications and open it. The app is not
+  notarised by Apple, so the first start is blocked. Allow it under
+  *System Settings → Privacy & Security → Open Anyway*.
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| Click / Esc | open a photo / go back |
+| ← → | previous, next photo |
+| Mouse wheel, double click | zoom in the large view |
+| Ctrl/Cmd + click, Shift + click | select |
+| Ctrl/Cmd + A, C | select all, copy |
+| R, Shift + R | rotate right, left |
+| Del | delete (asks first) |
+
+## Good to know
+
+- Photos are only changed when you rotate or delete them. If the folder is synchronised, that
+  change reaches your other devices too.
+- Rotating a JPEG changes only the orientation note inside the file. Rotating a PNG rewrites the
+  picture without loss but drops embedded extra information.
+- Formats: JPEG, PNG, WebP, GIF (first image), BMP, TIFF, and on macOS also HEIC. On Windows HEIC
+  photos appear as a placeholder but can still be dragged and copied as files. No videos yet.
+- Files that exist only in the cloud are not downloaded until you open them.
+- Small previews are stored in the system's cache folder and can be deleted at any time.
+- Fotokiste never connects to the internet.
+
+## Build
+
+Install [Rust](https://rustup.rs), then `cargo run --release`.
+`sh packaging/mac-app.sh` makes the macOS app.
+
+## Built with
+
+[egui](https://github.com/emilk/egui),
+[drag-rs](https://github.com/crabnebula-dev/drag-rs),
+[image](https://github.com/image-rs/image),
+[Inter](https://rsms.me/inter/) (OFL) and
+[Phosphor Icons](https://phosphoricons.com) (MIT). Written with the help of Claude.
+
+Licensed under MIT or Apache-2.0, at your option.
