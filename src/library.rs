@@ -430,7 +430,7 @@ fn is_placeholder(_: &fs::Metadata) -> bool {
 
 fn examine(path: &Path, (size, mtime, cloud): Stat, old: Option<&Photo>) -> Photo {
     let f = if cloud {
-        meta::read_facts(Path::new(""), mtime)
+        meta::facts_from_name(path, mtime)
     } else {
         meta::read_facts(path, mtime)
     };

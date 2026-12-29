@@ -42,6 +42,19 @@ pub struct Facts {
     pub h: u32,
 }
 
+/// For files that are only in the cloud: reading them would download them.
+pub fn facts_from_name(path: &Path, mtime_ms: i64) -> Facts {
+    let taken = path
+        .file_stem()
+        .and_then(|s| date_from_name(&s.to_string_lossy()));
+    Facts {
+        guessed: taken.is_none(),
+        taken: taken.unwrap_or_else(|| local_seconds(mtime_ms)),
+        w: 4,
+        h: 3,
+    }
+}
+
 pub fn read_facts(path: &Path, mtime_ms: i64) -> Facts {
     let mut taken = None;
     let mut orient = 1;
