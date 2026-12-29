@@ -13,6 +13,9 @@ folders you choose. No account, no cloud, no import.
 - **Copy and paste** with Ctrl/Cmd+C: as a file and as a picture, so nearly every program accepts it.
 - **Map** of where your photos were taken. Photos are grouped in piles that split up as you zoom
   in, and the grid beside it shows the photos of the area in view.
+- **Duplicates:** finds identical copies, smaller versions of the same photo (for example from
+  messengers) and RAW files that also exist as a finished picture. You decide for every group
+  which copy stays and see each folder. Nothing is marked in advance.
 - **Rotate** without quality loss, and **delete** to the trash / recycle bin.
 - Light and dark, English and German.
 
@@ -44,6 +47,9 @@ Download from the [releases](../../releases) page.
   change reaches your other devices too.
 - Rotating a JPEG changes only the orientation note inside the file. Rotating a PNG rewrites the
   picture without loss but drops embedded extra information.
+- Two copies count as the same photo if the files are identical, or if the pictures match closely
+  in every part. Shots of a series with different times are left alone. RAW files are matched by
+  name and time, and are listed only next to a finished picture.
 - Formats: JPEG, PNG, WebP, GIF (first image), BMP, TIFF, and on macOS also HEIC. On Windows HEIC
   photos appear as a placeholder but can still be dragged and copied as files. No videos yet.
 - Files that exist only in the cloud are not downloaded until you open them.

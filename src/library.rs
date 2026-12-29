@@ -140,7 +140,7 @@ impl Config {
     }
 }
 
-fn write_swap(path: &Path, data: &[u8]) {
+pub fn write_swap(path: &Path, data: &[u8]) {
     let tmp = path.with_extension("tmp");
     if fs::write(&tmp, data).is_ok() {
         let _ = fs::rename(&tmp, path);
@@ -311,17 +311,7 @@ impl Worker {
                 }
                 continue;
             }
-            let walk = walkdir::WalkDir::new(root).into_iter().filter_entry(|e| {
-                e.depth() == 0
-                    || !{
-                        let n = e.file_name().to_string_lossy();
-                        n.starts_with('.')
-                            || n.starts_with('~')
-                            || n == "@eaDir"
-                            || n == "$RECYCLE.BIN"
-                    }
-            });
-            for e in walk {
+            for e in walk(root) {
                 let e = match e {
                     Ok(e) => e,
                     Err(err) => {
@@ -412,10 +402,28 @@ impl Worker {
     }
 }
 
-/// size, modified (ms), cloud placeholder
-type Stat = (u64, i64, bool);
+fn walk(root: &Path) -> impl Iterator<Item = Result<walkdir::DirEntry, walkdir::Error>> {
+    walkdir::WalkDir::new(root).into_iter().filter_entry(|e| {
+        e.depth() == 0
+            || !{
+                let n = e.file_name().to_string_lossy();
+                n.starts_with('.') || n.starts_with('~') || n == "@eaDir" || n == "$RECYCLE.BIN"
+            }
+    })
+}
 
-fn stat(p: &Path) -> Option<Stat> {
+/// All visible files below a folder
+pub fn files(root: &Path) -> impl Iterator<Item = PathBuf> {
+    walk(root)
+        .flatten()
+        .filter(|e| e.file_type().is_file())
+        .map(|e| e.into_path())
+}
+
+/// size, modified (ms), cloud placeholder
+pub type Stat = (u64, i64, bool);
+
+pub fn stat(p: &Path) -> Option<Stat> {
     fs::metadata(p).ok().map(|m| facts_of(&m))
 }
 
@@ -446,7 +454,7 @@ fn is_placeholder(_: &fs::Metadata) -> bool {
     false
 }
 
-fn examine(path: &Path, (size, mtime, cloud): Stat, old: Option<&Photo>) -> Photo {
+pub fn examine(path: &Path, (size, mtime, cloud): Stat, old: Option<&Photo>) -> Photo {
     let f = if cloud {
         meta::facts_from_name(path, mtime)
     } else {

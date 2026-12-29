@@ -1,12 +1,13 @@
 [package]
 name = "fotokiste"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "A simple, fast photo library that works directly on your folders"
 license = "MPL-2.0"
 build = "build.rs"
 
 [dependencies]
+blake3 = { version = "1", default-features = false, features = ["std", "pure"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 crossbeam-channel = "0.5"
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11"] }

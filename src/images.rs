@@ -195,6 +195,12 @@ impl Images {
         self.shared.bell.notify_all();
     }
 
+    /// Loads the small version of a photo on the calling thread.
+    pub fn loader(&self) -> impl Fn(&Photo) -> Option<RgbImage> + Send + Sync + use<> {
+        let s = self.shared.clone();
+        move |p| load(&s, p, Kind::Thumb)
+    }
+
     /// Small version from disk, e.g. as the picture under the mouse while dragging.
     pub fn thumb_file(&self, p: &Photo) -> PathBuf {
         thumb_path(&self.shared.dir, p.key())

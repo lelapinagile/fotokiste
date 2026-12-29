@@ -21,7 +21,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 // Phosphor icons
-mod icon {
+pub mod icon {
     pub const TURN_LEFT: &str = "\u{e038}";
     pub const TURN_RIGHT: &str = "\u{e036}";
     pub const TRASH: &str = "\u{e4a6}";
@@ -55,7 +55,7 @@ static GERMAN: LazyLock<bool> = LazyLock::new(|| {
         .is_some_and(|l| l.to_lowercase().starts_with("de"))
 });
 
-fn t(en: &'static str, de: &'static str) -> &'static str {
+pub fn t(en: &'static str, de: &'static str) -> &'static str {
     if *GERMAN { de } else { en }
 }
 
@@ -92,7 +92,7 @@ fn month_name(m: u32) -> &'static str {
     if *GERMAN { DE[i] } else { EN[i] }
 }
 
-fn count(n: usize) -> String {
+pub fn count(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
@@ -104,27 +104,27 @@ fn count(n: usize) -> String {
     out
 }
 
-fn photos_text(n: usize) -> String {
+pub fn photos_text(n: usize) -> String {
     match n {
         1 => t("1 photo", "1 Foto").into(),
         _ => format!("{} {}", count(n), t("photos", "Fotos")),
     }
 }
 
-const ACCENT: Color32 = Color32::from_rgb(0x2F, 0x7D, 0xE1);
+pub const ACCENT: Color32 = Color32::from_rgb(0x2F, 0x7D, 0xE1);
 
-struct Colors {
-    bg: Color32,
-    side: Color32,
-    hover: Color32,
-    active: Color32,
-    text: Color32,
-    dim: Color32,
-    empty: Color32,
+pub struct Colors {
+    pub bg: Color32,
+    pub side: Color32,
+    pub hover: Color32,
+    pub active: Color32,
+    pub text: Color32,
+    pub dim: Color32,
+    pub empty: Color32,
 }
 
 impl Colors {
-    fn of(ui: &Ui) -> Self {
+    pub fn of(ui: &Ui) -> Self {
         if ui.visuals().dark_mode {
             Self {
                 bg: Color32::from_rgb(0x20, 0x20, 0x22),
@@ -149,11 +149,11 @@ impl Colors {
     }
 }
 
-fn bold(size: f32) -> FontId {
+pub fn bold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("bold".into()))
 }
 
-fn icons(size: f32) -> FontId {
+pub fn icons(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("icons".into()))
 }
 
@@ -194,7 +194,7 @@ enum Note {
     Say(String),
 }
 
-enum Act {
+pub enum Act {
     Open(usize),
     OpenPath(PathBuf),
     ShowMap(bool),
@@ -211,12 +211,12 @@ enum Act {
 }
 
 pub struct App {
-    dirs: Dirs,
-    cfg: Config,
+    pub dirs: Dirs,
+    pub cfg: Config,
     lib: Library,
-    images: Images,
+    pub images: Images,
 
-    all: List,
+    pub all: List,
     seen_version: usize,
     /// Photos in the chosen folder
     pool: Vec<Arc<Photo>>,
@@ -239,6 +239,8 @@ pub struct App {
     last_click: Option<usize>,
     viewer: Option<Viewer>,
     map: MapState,
+    pub dups: Option<crate::dupview::Dups>,
+    pub dups_open: bool,
     ask_delete: Option<Vec<PathBuf>>,
 
     drag: Option<(Vec<PathBuf>, Arc<Photo>)>,
@@ -303,6 +305,8 @@ impl App {
             last_click: None,
             viewer: None,
             map,
+            dups: None,
+            dups_open: false,
             ask_delete: None,
             drag: None,
             release_mouse: Default::default(),
@@ -324,6 +328,7 @@ impl App {
             self.all = self.lib.list();
             self.count_folders();
             self.filter();
+            self.refresh_dups();
         }
         let busy = self.lib.busy.load(Ordering::Relaxed);
         if self.was_busy && !busy {
@@ -481,7 +486,7 @@ impl App {
 
     // ------------------------------------------------------------ actions
 
-    fn say(&mut self, s: impl Into<String>) {
+    pub fn say(&mut self, s: impl Into<String>) {
         self.toast = Some((s.into(), Instant::now()));
     }
 
@@ -656,10 +661,24 @@ impl App {
             icon::IMAGES,
             t("All photos", "Alle Fotos"),
             self.all.len(),
-            self.folder.is_none(),
+            self.folder.is_none() && !self.dups_open,
         );
         if r.0.clicked() {
             choose = Some(None);
+        }
+        let n = self.dup_count();
+        let r = side_row(
+            ui,
+            &c,
+            0,
+            None,
+            icon::COPY,
+            t("Duplicates", "Duplikate"),
+            n,
+            self.dups_open,
+        );
+        if r.0.clicked() {
+            self.open_dups(ui.ctx());
         }
         ui.add_space(12.0);
         ui.horizontal(|ui| {
@@ -699,6 +718,7 @@ impl App {
 
         if let Some(f) = choose {
             self.folder = f;
+            self.dups_open = false;
             self.map.view = None;
             self.map.seen = None;
             self.map.picked = None;
@@ -767,7 +787,7 @@ impl App {
             icon::FOLDER,
             &name,
             n,
-            self.folder.as_deref() == Some(dir),
+            self.folder.as_deref() == Some(dir) && !self.dups_open,
         );
         if toggled {
             if !self.open_folders.remove(dir) {
@@ -1806,6 +1826,25 @@ impl App {
             };
             ui.label(egui::RichText::new(head).font(bold(16.0)).color(c.text));
             ui.add_space(4.0);
+            let places = self.by_folder(&paths);
+            for (dir, n) in places.iter().take(8) {
+                ui.label(
+                    egui::RichText::new(format!("{dir}: {}", count(*n)))
+                        .font(bold(13.5))
+                        .color(c.text),
+                );
+            }
+            if places.len() > 8 {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "+ {} {}",
+                        places.len() - 8,
+                        t("more folders", "weitere Ordner")
+                    ))
+                    .color(c.dim),
+                );
+            }
+            ui.add_space(4.0);
             ui.label(
                 egui::RichText::new(t(
                     "If the folder is synchronised, for example with Nextcloud, the photos also disappear on all your other devices.",
@@ -1838,6 +1877,7 @@ impl App {
         match answer {
             Some(true) => {
                 self.ask_delete = None;
+                self.dups_deleted(&paths);
                 self.delete(ctx, paths);
             }
             Some(false) => self.ask_delete = None,
@@ -1860,7 +1900,8 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &egui::Context, acts: &mut Vec<Act>) {
-        if self.ask_delete.is_some() {
+        // On the page for duplicates nothing may act on the hidden grid.
+        if self.ask_delete.is_some() || self.dups_open {
             return;
         }
         let (copy, del, turn, all, esc, zoom) = ctx.input(|i| {
@@ -1967,7 +2008,9 @@ impl eframe::App for App {
         let mut acts = vec![];
         self.keys(&ctx, &mut acts);
         let c = Colors::of(ui);
-        if self.viewer.is_some() {
+        if self.dup_large_open() {
+            egui::CentralPanel::no_frame().show(ui, |ui| self.dup_large(ui));
+        } else if self.viewer.is_some() {
             egui::CentralPanel::no_frame().show(ui, |ui| self.large(ui, &mut acts));
         } else {
             if !self.cfg.folders.is_empty() {
@@ -1981,6 +2024,10 @@ impl eframe::App for App {
             egui::CentralPanel::no_frame()
                 .frame(egui::Frame::new().fill(c.bg))
                 .show(ui, |ui| {
+                    if self.dups_open && !self.cfg.folders.is_empty() {
+                        self.dup_page(ui, &mut acts);
+                        return;
+                    }
                     let waiting = self.lib.busy.load(Ordering::Relaxed);
                     if self.cfg.folders.is_empty() || self.pool.is_empty() && !waiting {
                         self.welcome(ui, frame);
@@ -2139,7 +2186,7 @@ fn map_button(ui: &mut Ui, c: &Colors, open: bool) -> bool {
     .clicked()
 }
 
-fn tool(ui: &mut Ui, c: &Colors, sym: &str, tip: &str) -> bool {
+pub fn tool(ui: &mut Ui, c: &Colors, sym: &str, tip: &str) -> bool {
     let (rect, r) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
     if r.hovered() {
         ui.painter().rect_filled(rect, 7.0, c.hover);
