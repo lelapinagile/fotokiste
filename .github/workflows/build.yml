@@ -15,6 +15,11 @@ jobs:
       - run: cargo test --release
       - name: Load one real map tile
         run: cargo test --release openstreetmap_answers -- --ignored
+      - name: Play motion photos (H.264)
+        run: cargo test --release plays_h264 -- --ignored --nocapture
+      - name: Play motion photos (HEVC)
+        continue-on-error: true
+        run: cargo test --release plays_h265 -- --ignored --nocapture
       - run: cargo build --release
       - name: Clipboard and drag and drop
         shell: powershell
@@ -40,6 +45,10 @@ jobs:
       - run: cargo test --release
       - name: Load one real map tile
         run: cargo test --release openstreetmap_answers -- --ignored
+      - name: Play motion photos (H.264)
+        run: cargo test --release plays_h264 -- --ignored --nocapture
+      - name: Play motion photos (HEVC)
+        run: cargo test --release plays_h265 -- --ignored --nocapture
       - run: sh packaging/mac-app.sh universal
       - name: Clipboard and drag and drop
         run: bash tests/mac.sh

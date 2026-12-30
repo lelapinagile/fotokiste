@@ -12,6 +12,7 @@ mod layout;
 mod library;
 mod map;
 mod meta;
+mod motion;
 mod platform;
 
 use eframe::egui;
