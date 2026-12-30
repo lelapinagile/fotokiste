@@ -777,6 +777,20 @@ mod tests {
         Ok(())
     }
 
+    /// Uses the real trash: `cargo test really_removes -- --ignored`
+    #[test]
+    #[ignore]
+    fn really_removes() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("fotokiste test ä.jpg");
+        fs::copy(sample("h265.jpg"), &p).unwrap();
+        let video = remove_video(&p).unwrap();
+        let old = fs::read(sample("h265.jpg")).unwrap();
+        assert_eq!(fs::read(&p).unwrap(), without_video(&old, video).unwrap());
+        assert_eq!(video_size(&p), 0);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
     /// Needs the system's decoders: `cargo test plays_ -- --ignored`
     #[test]
     #[ignore]

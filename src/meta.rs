@@ -45,6 +45,8 @@ pub struct Facts {
     pub w: u32,
     pub h: u32,
     pub gps: Option<(f64, f64)>,
+    /// Size of the video in a motion photo
+    pub video: u64,
 }
 
 /// For files that are only in the cloud: reading them would download them.
@@ -58,6 +60,7 @@ pub fn facts_from_name(path: &Path, mtime_ms: i64) -> Facts {
         w: 4,
         h: 3,
         gps: None,
+        video: 0,
     }
 }
 
@@ -112,6 +115,11 @@ pub fn read_facts(path: &Path, mtime_ms: i64) -> Facts {
         w,
         h,
         gps,
+        video: if is_jpeg_name(path) {
+            crate::motion::video_size(path)
+        } else {
+            0
+        },
     }
 }
 

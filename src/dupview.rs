@@ -39,7 +39,9 @@ impl Drop for Dups {
 
 pub fn size_text(bytes: u64) -> String {
     let mb = bytes as f64 / 1e6;
-    let s = if mb >= 100.0 {
+    let s = if mb >= 1000.0 {
+        format!("{:.1} GB", mb / 1000.0)
+    } else if mb >= 100.0 {
         format!("{mb:.0} MB")
     } else {
         format!("{mb:.1} MB")

@@ -30,12 +30,15 @@ pub struct Photo {
     /// Latitude and longitude, if the camera noted them
     #[serde(default)]
     pub gps: Option<(f64, f64)>,
+    /// Size of the video in a motion photo, otherwise 0
+    #[serde(default)]
+    pub video: u64,
     /// Which facts were read; older entries are read again.
     #[serde(default)]
     pub facts: u8,
 }
 
-const FACTS: u8 = 1;
+const FACTS: u8 = 2;
 
 impl Photo {
     /// Identifies this exact version of the file.
@@ -474,6 +477,7 @@ pub fn examine(path: &Path, (size, mtime, cloud): Stat, old: Option<&Photo>) -> 
         h: f.h,
         cloud,
         gps: f.gps,
+        video: f.video,
         facts: FACTS,
     }
 }

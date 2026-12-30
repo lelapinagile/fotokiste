@@ -147,6 +147,7 @@ mod tests {
                     h: [3000, 4000, 900, 5000][i as usize % 4],
                     cloud: false,
                     gps: None,
+                    video: 0,
                     facts: 0,
                 })
             })

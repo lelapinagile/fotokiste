@@ -13,6 +13,7 @@ mod library;
 mod map;
 mod meta;
 mod motion;
+mod motionview;
 mod platform;
 
 use eframe::egui;

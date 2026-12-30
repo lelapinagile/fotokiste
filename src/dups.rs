@@ -585,6 +585,7 @@ mod speed {
                 h: 3000,
                 cloud: false,
                 gps: None,
+                video: 0,
                 facts: 0,
             }));
         }

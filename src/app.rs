@@ -44,11 +44,14 @@ pub mod icon {
     pub const SMALLER: &str = "\u{e464}";
     pub const LARGER: &str = "\u{e2ca}";
     pub const MAP: &str = "\u{e31a}";
+    pub const PLAY: &str = "\u{e3d2}";
+    pub const STOP: &str = "\u{e46e}";
+    pub const FILM: &str = "\u{e792}";
     pub const PLUS: &str = "\u{e3d4}";
     pub const MINUS: &str = "\u{e32a}";
 }
 
-static GERMAN: LazyLock<bool> = LazyLock::new(|| {
+pub static GERMAN: LazyLock<bool> = LazyLock::new(|| {
     std::env::var("FOTOKISTE_LANG")
         .ok()
         .or_else(sys_locale::get_locale)
@@ -205,6 +208,7 @@ pub enum Act {
     Copy(Vec<PathBuf>),
     Drag(Vec<PathBuf>, Arc<Photo>),
     AskDelete(Vec<PathBuf>),
+    AskVideos(Vec<PathBuf>),
     Rotate(Vec<PathBuf>, bool),
     Reveal(PathBuf),
     ClearSelection,
@@ -213,7 +217,7 @@ pub enum Act {
 pub struct App {
     pub dirs: Dirs,
     pub cfg: Config,
-    lib: Library,
+    pub lib: Library,
     pub images: Images,
 
     pub all: List,
@@ -235,12 +239,19 @@ pub struct App {
     view_h: f32,
     hovered: Option<usize>,
 
-    selected: HashSet<PathBuf>,
+    pub selected: HashSet<PathBuf>,
     last_click: Option<usize>,
     viewer: Option<Viewer>,
     map: MapState,
     pub dups: Option<crate::dupview::Dups>,
     pub dups_open: bool,
+    /// Show only motion photos
+    only_motion: bool,
+    /// Number of motion photos and size of their videos
+    motion: (usize, u64),
+    pub player: Option<crate::motion::Player>,
+    pub ask_video: Option<crate::motionview::Ask>,
+    pub job: Option<Arc<crate::motionview::Job>>,
     ask_delete: Option<Vec<PathBuf>>,
 
     drag: Option<(Vec<PathBuf>, Arc<Photo>)>,
@@ -307,6 +318,11 @@ impl App {
             map,
             dups: None,
             dups_open: false,
+            only_motion: false,
+            motion: (0, 0),
+            player: None,
+            ask_video: None,
+            job: None,
             ask_delete: None,
             drag: None,
             release_mouse: Default::default(),
@@ -326,6 +342,11 @@ impl App {
         if v != self.seen_version {
             self.seen_version = v;
             self.all = self.lib.list();
+            self.motion = self
+                .all
+                .iter()
+                .filter(|p| p.video > 0)
+                .fold((0, 0), |(n, b), p| (n + 1, b + p.video));
             self.count_folders();
             self.filter();
             self.refresh_dups();
@@ -378,6 +399,7 @@ impl App {
             .flatten()
             .map(|(i, d)| (self.items[i].path.clone(), d));
         self.pool = match &self.folder {
+            None if self.only_motion => self.all.iter().filter(|p| p.video > 0).cloned().collect(),
             None => self.all.to_vec(),
             Some(f) => self
                 .all
@@ -588,6 +610,7 @@ impl App {
                     self.ask_delete = Some(paths);
                 }
             }
+            Act::AskVideos(paths) => self.ask_remove_videos(&paths),
             Act::Rotate(paths, clockwise) => {
                 let total = paths.len();
                 let ok: Vec<_> = paths.into_iter().filter(|p| meta::can_rotate(p)).collect();
@@ -652,6 +675,7 @@ impl App {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.add_space(10.0);
         let mut choose: Option<Option<PathBuf>> = None;
+        let mut motion = false;
         let mut remove = None;
         let r = side_row(
             ui,
@@ -661,10 +685,26 @@ impl App {
             icon::IMAGES,
             t("All photos", "Alle Fotos"),
             self.all.len(),
-            self.folder.is_none() && !self.dups_open,
+            self.folder.is_none() && !self.dups_open && !self.only_motion,
         );
         if r.0.clicked() {
             choose = Some(None);
+        }
+        if self.motion.0 > 0 || self.only_motion {
+            let r = side_row(
+                ui,
+                &c,
+                0,
+                None,
+                icon::FILM,
+                t("Motion photos", "Bewegte Fotos"),
+                self.motion.0,
+                self.only_motion && !self.dups_open,
+            );
+            if r.0.clicked() {
+                choose = Some(None);
+                motion = true;
+            }
         }
         let n = self.dup_count();
         let r = side_row(
@@ -718,6 +758,7 @@ impl App {
 
         if let Some(f) = choose {
             self.folder = f;
+            self.only_motion = motion;
             self.dups_open = false;
             self.map.view = None;
             self.map.seen = None;
@@ -830,6 +871,7 @@ impl App {
             ui.add_space(12.0);
             if self.selected.is_empty() {
                 let name = match &self.folder {
+                    None if self.only_motion => t("Motion photos", "Bewegte Fotos").to_owned(),
                     None => t("All photos", "Alle Fotos").to_owned(),
                     Some(f) => f
                         .file_name()
@@ -844,7 +886,16 @@ impl App {
                 } else if self.map.open {
                     n = format!("{n} {}", t("in view", "im Ausschnitt"));
                 }
+                if self.only_motion && !self.map.open {
+                    n = format!("{n} · {} Video", crate::dupview::size_text(self.motion.1));
+                }
                 ui.label(egui::RichText::new(n).color(c.dim));
+                if self.only_motion && !self.items.is_empty() {
+                    ui.add_space(6.0);
+                    if ui.button(t("Select all", "Alle auswählen")).clicked() {
+                        acts.push(Act::ToggleMonth(0..self.items.len()));
+                    }
+                }
             } else {
                 let paths = self.selected_in_order();
                 if tool(
@@ -883,6 +934,22 @@ impl App {
                     t("Rotate right", "Nach rechts drehen"),
                 ) {
                     acts.push(Act::Rotate(paths.clone(), true));
+                }
+                let videos: u64 = self
+                    .items
+                    .iter()
+                    .filter(|p| p.video > 0 && self.selected.contains(&p.path))
+                    .map(|p| p.video)
+                    .sum();
+                if videos > 0 {
+                    let text = format!(
+                        "{} (−{})",
+                        t("Remove video", "Video entfernen"),
+                        crate::dupview::size_text(videos)
+                    );
+                    if ui.button(&text).clicked() {
+                        acts.push(Act::AskVideos(paths.clone()));
+                    }
                 }
                 if tool(ui, &c, icon::TRASH, t("Delete", "Löschen")) {
                     acts.push(Act::AskDelete(paths));
@@ -938,7 +1005,7 @@ impl App {
         }
 
         // Keys for moving through the list
-        if self.viewer.is_none() && self.ask_delete.is_none() {
+        if self.viewer.is_none() && self.ask_delete.is_none() && self.ask_video.is_none() {
             let page = self.view_h * 0.9;
             let go = ui.input(|i| {
                 [
@@ -1059,6 +1126,9 @@ impl App {
 
                 let small = if chosen { rect.shrink(6.0) } else { rect };
                 self.tile(ui, c, &p, kind, small);
+                if p.video > 0 {
+                    crate::motionview::sign(ui, small);
+                }
                 if over && !chosen {
                     ui.painter()
                         .rect_filled(rect, 5.0, Color32::from_black_alpha(28));
@@ -1123,7 +1193,7 @@ impl App {
                     if ui.button(t("Open", "Öffnen")).clicked() {
                         acts.push(Act::Open(i));
                     }
-                    photo_menu(ui, sel, &p.path, acts);
+                    photo_menu(ui, sel, &p, acts);
                 });
             }
         }
@@ -1497,12 +1567,17 @@ impl App {
                         "Wähle einen oder mehrere Ordner, zum Beispiel in deiner Nextcloud.\nDie Fotos bleiben genau dort, wo sie sind.",
                     ),
                 )
+            } else if self.only_motion {
+                (t("No motion photos left", "Keine bewegten Fotos mehr"), "")
             } else {
                 (t("No photos here", "Keine Fotos hier"), "")
             };
             ui.label(egui::RichText::new(head).font(bold(20.0)).color(c.text));
             ui.label(egui::RichText::new(text).color(c.dim));
             ui.add_space(14.0);
+            if self.only_motion {
+                return;
+            }
             let b = egui::Button::new(
                 egui::RichText::new(t("Choose folder", "Ordner auswählen"))
                     .font(bold(14.0))
@@ -1537,7 +1612,7 @@ impl App {
         };
         let mut close = false;
         let mut step = 0i64;
-        let blocked = self.ask_delete.is_some();
+        let blocked = self.ask_delete.is_some() || self.ask_video.is_some();
 
         if !blocked {
             ui.input_mut(|i| {
@@ -1658,6 +1733,7 @@ impl App {
                 }
             }
         }
+        self.draw_video(ui, &p, rect);
         // Neighbours, so that paging is immediate.
         for d in [1i64, -1, 2] {
             if let Some(n) = usize::try_from(v.at as i64 + d)
@@ -1669,7 +1745,7 @@ impl App {
             }
         }
 
-        res.context_menu(|ui| photo_menu(ui, vec![p.path.clone()], &p.path, acts));
+        res.context_menu(|ui| photo_menu(ui, vec![p.path.clone()], &p, acts));
 
         // Page buttons near the edges
         for (dir, sym, x) in [
@@ -1701,6 +1777,7 @@ impl App {
         }
 
         self.small_map(ui, area, &p, acts);
+        self.play_button(ui, &p, area);
 
         let mut bar_ui = ui.new_child(
             egui::UiBuilder::new()
@@ -1901,7 +1978,7 @@ impl App {
 
     fn keys(&mut self, ctx: &egui::Context, acts: &mut Vec<Act>) {
         // On the page for duplicates nothing may act on the hidden grid.
-        if self.ask_delete.is_some() || self.dups_open {
+        if self.ask_delete.is_some() || self.ask_video.is_some() || self.dups_open {
             return;
         }
         let (copy, del, turn, all, esc, zoom) = ctx.input(|i| {
@@ -1947,11 +2024,12 @@ impl App {
     }
 
     fn toast(&mut self, ctx: &egui::Context) {
-        const SHOWN: Duration = Duration::from_millis(2600);
         let Some((s, since)) = &self.toast else {
             return;
         };
-        let Some(left) = SHOWN.checked_sub(since.elapsed()) else {
+        // Longer texts stay longer.
+        let shown = Duration::from_millis(2200 + 45 * s.len() as u64);
+        let Some(left) = shown.checked_sub(since.elapsed()) else {
             self.toast = None;
             return;
         };
@@ -2045,6 +2123,11 @@ impl eframe::App for App {
                 });
         }
         self.dialogs(&ctx);
+        self.video_dialog(&ctx);
+        self.job_bar(&ctx);
+        if self.viewer.is_none() {
+            self.player = None;
+        }
         for a in acts {
             self.act(&ctx, a);
         }
@@ -2098,7 +2181,7 @@ fn paint_cover(ui: &Ui, tex: &egui::TextureHandle, rect: Rect) {
         .paint_at(ui, rect);
 }
 
-fn photo_menu(ui: &mut Ui, paths: Vec<PathBuf>, one: &Path, acts: &mut Vec<Act>) {
+fn photo_menu(ui: &mut Ui, paths: Vec<PathBuf>, one: &Photo, acts: &mut Vec<Act>) {
     let n = if paths.len() > 1 {
         format!(" ({})", count(paths.len()))
     } else {
@@ -2111,7 +2194,7 @@ fn photo_menu(ui: &mut Ui, paths: Vec<PathBuf>, one: &Path, acts: &mut Vec<Act>)
         .button(t("Show in file manager", "Im Dateimanager zeigen"))
         .clicked()
     {
-        acts.push(Act::Reveal(one.to_owned()));
+        acts.push(Act::Reveal(one.path.clone()));
     }
     ui.separator();
     if ui
@@ -2125,6 +2208,13 @@ fn photo_menu(ui: &mut Ui, paths: Vec<PathBuf>, one: &Path, acts: &mut Vec<Act>)
         .clicked()
     {
         acts.push(Act::Rotate(paths.clone(), true));
+    }
+    if one.video > 0
+        && ui
+            .button(format!("{}{n}", t("Remove video…", "Video entfernen…")))
+            .clicked()
+    {
+        acts.push(Act::AskVideos(paths.clone()));
     }
     ui.separator();
     if ui
