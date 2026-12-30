@@ -9,7 +9,7 @@ use crate::dupview::size_text;
 use crate::library::{Cmd, Photo};
 use crate::motion::{self, Player, Step};
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, Key, Rect, RichText, Sense, Ui, Vec2, pos2, vec2,
+    self, Align2, Color32, CursorIcon, Key, Pos2, Rect, RichText, Sense, Ui, Vec2, pos2, vec2,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -78,7 +78,7 @@ impl App {
         }
     }
 
-    /// The button on a motion photo in the large view
+    /// The buttons on a motion photo in the large view
     pub fn play_button(&mut self, ui: &mut Ui, p: &Photo, area: Rect) {
         if p.video == 0 {
             return;
@@ -89,32 +89,23 @@ impl App {
         } else {
             (icon::PLAY, t("Play motion", "Bewegung abspielen"))
         };
-        let g = ui
-            .painter()
-            .layout_no_wrap(text.into(), bold(13.0), Color32::WHITE);
-        let size = vec2(g.size().x + 48.0, 34.0);
-        let b = Rect::from_min_size(pos2(area.min.x + 16.0, area.max.y - 50.0), size);
-        let r = ui
-            .interact(b, ui.scope_id().with("play"), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(t("Key P", "Taste P"));
-        let a = if r.hovered() { 215 } else { 150 };
-        ui.painter()
-            .rect_filled(b, 17.0, Color32::from_black_alpha(a));
-        ui.painter().text(
-            b.left_center() + vec2(20.0, 0.0),
-            Align2::CENTER_CENTER,
-            sym,
-            icons(20.0),
-            Color32::WHITE,
+        let at = pos2(area.min.x + 16.0, area.max.y - 50.0);
+        let (rect, play) = pill(ui, at, sym, text, t("Key P", "Taste P"));
+        let remove = format!(
+            "{} (−{})",
+            t("Remove video", "Video entfernen"),
+            size_text(p.video)
         );
-        ui.painter().galley(
-            pos2(b.min.x + 34.0, b.center().y - g.size().y / 2.0),
-            g,
-            Color32::WHITE,
+        let tip = t(
+            "The photo stays, the original goes to the trash",
+            "Das Foto bleibt, das Original kommt in den Papierkorb",
         );
+        let at = pos2(rect.max.x + 10.0, rect.min.y);
+        if self.job.is_none() && pill(ui, at, icon::NO_VIDEO, &remove, tip).1 {
+            self.ask_remove_videos(std::slice::from_ref(&p.path));
+        }
         let key = self.ask_video.is_none() && ui.input(|i| i.key_pressed(Key::P));
-        if r.clicked() || key {
+        if play || key {
             if running {
                 self.player = None;
             } else {
@@ -202,10 +193,11 @@ impl App {
                 ui.add_space(4.0);
                 let need = size_text(ask.files);
                 ui.label(
-                    RichText::new(if *GERMAN {
-                        format!("Die Fotos selbst bleiben unverändert. Die Originale kommen in den Papierkorb. Bis du ihn leerst, brauchen sie weiter {need} Platz. Nextcloud lädt die geänderten Fotos neu hoch.")
-                    } else {
-                        format!("The photos themselves stay the same. The originals go to the trash and need {need} there until you empty it. Nextcloud uploads the changed photos again.")
+                    RichText::new(match (*GERMAN, ask.paths.len()) {
+                        (true, 1) => format!("Das Foto selbst bleibt unverändert. Das Original kommt in den Papierkorb und braucht dort {need}, bis du ihn leerst. Nextcloud lädt das geänderte Foto neu hoch."),
+                        (true, _) => format!("Die Fotos selbst bleiben unverändert. Die Originale kommen in den Papierkorb. Bis du ihn leerst, brauchen sie weiter {need} Platz. Nextcloud lädt die geänderten Fotos neu hoch."),
+                        (false, 1) => format!("The photo itself stays the same. The original goes to the trash and needs {need} there until you empty it. Nextcloud uploads the changed photo again."),
+                        (false, _) => format!("The photos themselves stay the same. The originals go to the trash and need {need} there until you empty it. Nextcloud uploads the changed photos again."),
                     })
                     .color(c.dim),
                 );
@@ -216,7 +208,11 @@ impl App {
                             .corner_radius(6.0)
                             .min_size(vec2(130.0, 32.0))
                     };
-                    let go = b(t("Remove videos", "Videos entfernen"), Color32::WHITE).fill(ACCENT);
+                    let yes = match ask.paths.len() {
+                        1 => t("Remove video", "Video entfernen"),
+                        _ => t("Remove videos", "Videos entfernen"),
+                    };
+                    let go = b(yes, Color32::WHITE).fill(ACCENT);
                     if ui.add(go).clicked() {
                         answer = Some(true);
                     }
@@ -339,6 +335,32 @@ impl App {
                     });
             });
     }
+}
+
+/// A round button over a photo. Returns its place and whether it was clicked.
+fn pill(ui: &Ui, at: Pos2, sym: &str, text: &str, tip: &str) -> (Rect, bool) {
+    let g = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), bold(13.0), Color32::WHITE);
+    let b = Rect::from_min_size(at, vec2(g.size().x + 48.0, 34.0));
+    let r = ui
+        .interact(b, ui.scope_id().with(("pill", sym)), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(tip);
+    let a = if r.hovered() { 215 } else { 150 };
+    ui.painter()
+        .rect_filled(b, 17.0, Color32::from_black_alpha(a));
+    ui.painter().text(
+        b.left_center() + vec2(20.0, 0.0),
+        Align2::CENTER_CENTER,
+        sym,
+        icons(20.0),
+        Color32::WHITE,
+    );
+    let y = b.center().y - g.size().y / 2.0;
+    ui.painter()
+        .galley(pos2(b.min.x + 34.0, y), g, Color32::WHITE);
+    (b, r.clicked())
 }
 
 /// Small sign on motion photos in the grid
