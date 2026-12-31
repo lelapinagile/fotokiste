@@ -78,7 +78,8 @@ impl App {
         }
     }
 
-    /// The buttons on a motion photo in the large view
+    /// The play button on a motion photo in the large view. Removing the video
+    /// is in the context menu only, to keep the view calm.
     pub fn play_button(&mut self, ui: &mut Ui, p: &Photo, area: Rect) {
         if p.video == 0 {
             return;
@@ -90,20 +91,7 @@ impl App {
             (icon::PLAY, t("Play motion", "Bewegung abspielen"))
         };
         let at = pos2(area.min.x + 16.0, area.max.y - 50.0);
-        let (rect, play) = pill(ui, at, sym, text, t("Key P", "Taste P"));
-        let remove = format!(
-            "{} (−{})",
-            t("Remove video", "Video entfernen"),
-            size_text(p.video)
-        );
-        let tip = t(
-            "The photo stays, the original goes to the trash",
-            "Das Foto bleibt, das Original kommt in den Papierkorb",
-        );
-        let at = pos2(rect.max.x + 10.0, rect.min.y);
-        if self.job.is_none() && pill(ui, at, icon::NO_VIDEO, &remove, tip).1 {
-            self.ask_remove_videos(std::slice::from_ref(&p.path));
-        }
+        let play = pill(ui, at, sym, text, t("Key P", "Taste P"));
         let key = self.ask_video.is_none() && ui.input(|i| i.key_pressed(Key::P));
         if play || key {
             if running {
@@ -337,8 +325,8 @@ impl App {
     }
 }
 
-/// A round button over a photo. Returns its place and whether it was clicked.
-fn pill(ui: &Ui, at: Pos2, sym: &str, text: &str, tip: &str) -> (Rect, bool) {
+/// A round button over a photo. Returns whether it was clicked.
+fn pill(ui: &Ui, at: Pos2, sym: &str, text: &str, tip: &str) -> bool {
     let g = ui
         .painter()
         .layout_no_wrap(text.to_owned(), bold(13.0), Color32::WHITE);
@@ -360,7 +348,7 @@ fn pill(ui: &Ui, at: Pos2, sym: &str, text: &str, tip: &str) -> (Rect, bool) {
     let y = b.center().y - g.size().y / 2.0;
     ui.painter()
         .galley(pos2(b.min.x + 34.0, y), g, Color32::WHITE);
-    (b, r.clicked())
+    r.clicked()
 }
 
 /// Small sign on motion photos in the grid

@@ -46,7 +46,6 @@ pub mod icon {
     pub const MAP: &str = "\u{e31a}";
     pub const PLAY: &str = "\u{e3d2}";
     pub const STOP: &str = "\u{e46e}";
-    pub const NO_VIDEO: &str = "\u{e4dc}";
     pub const FILM: &str = "\u{e792}";
     pub const PLUS: &str = "\u{e3d4}";
     pub const MINUS: &str = "\u{e32a}";

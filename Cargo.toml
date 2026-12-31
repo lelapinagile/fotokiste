@@ -1,6 +1,6 @@
 [package]
 name = "fotokiste"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 description = "A simple, fast photo library that works directly on your folders"
 license = "MPL-2.0"
