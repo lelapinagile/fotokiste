@@ -46,6 +46,7 @@ pub mod icon {
     pub const MAP: &str = "\u{e31a}";
     pub const PLAY: &str = "\u{e3d2}";
     pub const STOP: &str = "\u{e46e}";
+    pub const SIDE: &str = "\u{ec24}";
     pub const FILM: &str = "\u{e792}";
     pub const PLUS: &str = "\u{e3d4}";
     pub const MINUS: &str = "\u{e32a}";
@@ -865,10 +866,30 @@ impl App {
 
     // ------------------------------------------------------------ grid
 
+    /// Folds the side bar away, or brings it back.
+    pub fn side_toggle(&mut self, ui: &mut Ui, c: &Colors) {
+        ui.add_space(8.0);
+        let mac = cfg!(target_os = "macos");
+        let tip = match (self.cfg.side_hidden, mac) {
+            (true, true) => t("Show folders (Cmd+B)", "Ordnerleiste zeigen (Cmd+B)"),
+            (true, false) => t("Show folders (Ctrl+B)", "Ordnerleiste zeigen (Strg+B)"),
+            (false, true) => t("Hide folders (Cmd+B)", "Ordnerleiste einklappen (Cmd+B)"),
+            (false, false) => t("Hide folders (Ctrl+B)", "Ordnerleiste einklappen (Strg+B)"),
+        };
+        if tool(ui, c, icon::SIDE, tip) {
+            self.fold_side();
+        }
+    }
+
+    fn fold_side(&mut self) {
+        self.cfg.side_hidden = !self.cfg.side_hidden;
+        self.cfg.save(&self.dirs);
+    }
+
     fn top_bar(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         let c = Colors::of(ui);
         ui.horizontal_centered(|ui| {
-            ui.add_space(12.0);
+            self.side_toggle(ui, &c);
             if self.selected.is_empty() {
                 let name = match &self.folder {
                     None if self.only_motion => t("Motion photos", "Bewegte Fotos").to_owned(),
@@ -1555,6 +1576,11 @@ impl App {
 
     fn welcome(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
         let c = Colors::of(ui);
+        if !self.cfg.folders.is_empty() {
+            ui.allocate_ui(vec2(ui.available_width(), 52.0), |ui| {
+                ui.horizontal_centered(|ui| self.side_toggle(ui, &c));
+            });
+        }
         ui.vertical_centered(|ui| {
             ui.add_space((ui.available_height() * 0.3).max(20.0));
             ui.label(egui::RichText::new(icon::IMAGES).font(icons(56.0)).color(c.dim));
@@ -2085,13 +2111,17 @@ impl eframe::App for App {
 
         let mut acts = vec![];
         self.keys(&ctx, &mut acts);
+        let grid = self.viewer.is_none() && !self.dup_large_open();
+        if grid && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::B)) {
+            self.fold_side();
+        }
         let c = Colors::of(ui);
         if self.dup_large_open() {
             egui::CentralPanel::no_frame().show(ui, |ui| self.dup_large(ui));
         } else if self.viewer.is_some() {
             egui::CentralPanel::no_frame().show(ui, |ui| self.large(ui, &mut acts));
         } else {
-            if !self.cfg.folders.is_empty() {
+            if !self.cfg.folders.is_empty() && !self.cfg.side_hidden {
                 egui::Panel::left("side")
                     .default_size(230.0)
                     .size_range(170.0..=420.0)

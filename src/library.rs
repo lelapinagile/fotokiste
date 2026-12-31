@@ -112,6 +112,8 @@ pub struct Config {
     pub theme: String,
     /// Small map in the large view
     pub small_map: bool,
+    /// The side bar with the folders is folded away
+    pub side_hidden: bool,
     /// Address of the map server
     pub map_url: String,
 }
@@ -123,6 +125,7 @@ impl Default for Config {
             row_height: 190.0,
             theme: "system".into(),
             small_map: false,
+            side_hidden: false,
             map_url: crate::map::OSM.into(),
         }
     }

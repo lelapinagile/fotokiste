@@ -40,6 +40,7 @@ Download from the [releases](../../releases) page.
 | Mouse wheel, double click | zoom in the large view |
 | Ctrl/Cmd + click, Shift + click | select |
 | Ctrl/Cmd + A, C | select all, copy |
+| Ctrl/Cmd + B | hide or show the folder bar |
 | P | play a motion photo |
 | R, Shift + R | rotate right, left |
 | Del | delete (asks first) |

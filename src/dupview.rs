@@ -179,18 +179,21 @@ impl App {
             d.groups = Some(g);
             self.refresh_dups();
         }
-        let d = self.dups.as_ref().unwrap();
+        let found = self
+            .dups
+            .as_ref()
+            .and_then(|d| d.groups.as_ref().map(Vec::len));
         let mut again = false;
         ui.allocate_ui(vec2(ui.available_width(), 52.0), |ui| {
             ui.horizontal_centered(|ui| {
-                ui.add_space(12.0);
+                self.side_toggle(ui, &c);
                 ui.label(
                     RichText::new(t("Duplicates", "Duplikate"))
                         .font(bold(19.0))
                         .color(c.text),
                 );
-                if let Some(g) = &d.groups {
-                    let n = match g.len() {
+                if let Some(n) = found {
+                    let n = match n {
                         1 => t("1 group", "1 Gruppe").to_owned(),
                         n => format!("{} {}", count(n), t("groups", "Gruppen")),
                     };
@@ -205,6 +208,7 @@ impl App {
         if again {
             return self.search_dups(ui.ctx());
         }
+        let d = self.dups.as_ref().unwrap();
         let Some(groups) = &d.groups else {
             let total = d.progress.total.load(Ordering::Relaxed);
             let done = d.progress.done.load(Ordering::Relaxed);
