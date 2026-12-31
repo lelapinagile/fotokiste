@@ -13,11 +13,18 @@ photo=$PWD/tests/photos/$(ls tests/photos | head -1)
 info=$(osascript -e 'clipboard info'); echo "clipboard: $info"
 [[ $info == *"furl"* && $info == *TIFF* ]] || { echo "clipboard is incomplete"; exit 1; }
 
+iconutil -c iconset -o /tmp/f.iconset "$app/Contents/Resources/icon.icns" && echo "icon file: $(ls /tmp/f.iconset | wc -l) sizes"
+screencapture -x /tmp/before.png
+swiftc -o /tmp/docktest tests/mac-dock.swift && echo "before start:" && /tmp/docktest /tmp/before.png
+
 export FOTOKISTE_HOME=$(mktemp -d)
 echo "{\"folders\":[\"$PWD/tests/photos\"],\"theme\":\"light\"}" > "$FOTOKISTE_HOME/settings.json"
 "$app/Contents/MacOS/fotokiste" > shots/log.txt 2>&1 &
 pid=$!
 sleep 7
+# The Dock without and with the program would differ by our own icon.
+screencapture -x shots/dock.png
+/tmp/docktest shots/dock.png
 swiftc -o /tmp/dragtest tests/mac-drag.swift || exit 1
 /tmp/dragtest $pid; result=$?
 sleep 1

@@ -36,8 +36,11 @@ fn main() -> eframe::Result {
         .with_app_id("fotokiste")
         .with_inner_size([1280.0, 820.0])
         .with_min_inner_size([560.0, 400.0]);
-    // On macOS the icon comes from the app bundle.
-    if let Some(i) = icon.filter(|_| !cfg!(target_os = "macos")) {
+    if cfg!(target_os = "macos") {
+        // An empty icon keeps the one of the app bundle. Without it, eframe
+        // would put its own logo into the Dock.
+        view = view.with_icon(egui::IconData::default());
+    } else if let Some(i) = icon {
         view = view.with_icon(i);
     }
     eframe::run_native(
