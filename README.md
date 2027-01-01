@@ -89,4 +89,5 @@ Install [Rust](https://rustup.rs), then `cargo run --release`.
 [Mozilla Public License 2.0](LICENSE). You may use, change and share Fotokiste, also as part of
 other programs. If you pass on a version in which you changed Fotokiste's files, you must share
 those files under the same licence. The bundled fonts keep their own licences, see
-[licenses](licenses).
+[licenses](licenses). The libraries in the program are listed in
+[THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
